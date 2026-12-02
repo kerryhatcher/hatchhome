@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HatchHome
+Comment=Control your Zigbee devices and groups
+Exec=hatchhome-desktop
+Icon=org.hatchhome.HatchHome
+Terminal=false
+Categories=Utility;
+Keywords=Zigbee;Smart Home;Lights;

@@ -1,0 +1,11 @@
+[Unit]
+Description=Private socket for the HatchHome Flatpak
+
+[Socket]
+ListenStream=%t/hatchhome/controller.sock
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

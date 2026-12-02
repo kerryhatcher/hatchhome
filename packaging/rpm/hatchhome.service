@@ -1,0 +1,19 @@
+[Unit]
+Description=HatchHome Zigbee controller
+
+[Service]
+Type=simple
+EnvironmentFile=%E/hatchhome/service.env
+StateDirectory=hatchhome
+StateDirectoryMode=0700
+RuntimeDirectory=hatchhome
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+WorkingDirectory=%S/hatchhome
+UMask=0077
+ExecStart=/usr/bin/hatchhome-service --socket %t/hatchhome/controller.sock
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

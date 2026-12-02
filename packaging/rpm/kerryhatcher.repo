@@ -1,0 +1,7 @@
+[kerryhatcher]
+name=Kerry Hatcher packages for Fedora $releasever - $basearch
+baseurl=https://rpm.kerryhatcher.com/fedora/$releasever/$basearch/
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://rpm.kerryhatcher.com/RPM-GPG-KEY-kudzu-fedora

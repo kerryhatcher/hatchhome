@@ -1,0 +1,446 @@
+import { AboutSlint, Button, ComboBox, Palette, ScrollView, Slider, SpinBox } from "std-widgets.slint";
+
+export struct TargetRow {
+    name: string,
+    details: string,
+    capabilities-known: bool,
+    power: bool,
+    brightness: bool,
+    color: bool,
+}
+
+export struct SidebarItem {
+    label: string,
+    target-index: int,
+}
+
+export struct SidebarRow {
+    item: SidebarItem,
+    group: bool,
+    expanded: bool,
+    children: [SidebarItem],
+}
+
+global Theme {
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> window-background: dark ? #111917 : #f2f6f4;
+    out property <color> panel-background: dark ? #1d2723 : #ffffff;
+    out property <color> panel-border: dark ? #35453f : #dce5e1;
+    out property <color> divider: dark ? #35453f : #e5ece9;
+    out property <color> heading: dark ? #edf6f1 : #172d27;
+    out property <color> detail: dark ? #b6cac1 : #4b635b;
+    out property <color> connected: dark ? #91dbc0 : #126047;
+    out property <color> feedback-background: dark ? #21362e : #e6efeb;
+    out property <color> feedback-text: dark ? #c3e3d6 : #36564a;
+    out property <color> error-background: dark ? #402a27 : #fff0ea;
+    out property <color> error-text: dark ? #ffc2b4 : #902c1c;
+}
+
+component Panel inherits Rectangle {
+    background: Theme.panel-background;
+    border-color: Theme.panel-border;
+    border-width: 1px;
+    border-radius: 12px;
+}
+
+component Heading inherits Text {
+    color: Theme.heading;
+    font-size: 17px;
+    font-weight: 650;
+}
+
+component Detail inherits Text {
+    color: Theme.detail;
+    font-size: 13px;
+    wrap: word-wrap;
+}
+
+component SidebarScroll inherits ScrollView {
+    public function reveal(top: length, bottom: length) {
+        if (top < self.absolute-position.y) {
+            self.viewport-y += self.absolute-position.y - top;
+        } else if (bottom > self.absolute-position.y + self.height) {
+            self.viewport-y -= bottom - self.absolute-position.y - self.height;
+        }
+    }
+}
+
+component TargetButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> group;
+    out property <bool> has-focus: keyboard.has-focus;
+    callback clicked();
+
+    height: 36px;
+    horizontal-stretch: 1;
+    border-radius: 6px;
+    border-color: Theme.connected;
+    border-width: keyboard.has-focus ? 1px : 0px;
+    background: root.selected ? Theme.feedback-background : (pointer.has-hover ? Theme.window-background : transparent);
+    accessible-role: button;
+    accessible-label: root.group ? root.label + " (group)" : root.label;
+    accessible-description: root.selected ? "Selected" : "";
+    accessible-action-default => { root.clicked(); }
+
+    Text {
+        x: 10px;
+        width: parent.width - 16px;
+        height: parent.height;
+        color: Theme.heading;
+        font-weight: root.group ? 650 : 400;
+        text: root.label;
+        overflow: elide;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+
+    pointer := TouchArea {
+        clicked => { keyboard.focus(); root.clicked(); }
+    }
+
+    keyboard := FocusScope {
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component ControllerWindow inherits Window {
+    title: "HatchHome";
+    icon: @image-url("assets/hatchhome.svg");
+    preferred-width: 900px;
+    preferred-height: 680px;
+    min-width: 720px;
+    min-height: 620px;
+    background: Theme.window-background;
+    default-font-size: 15px;
+
+    in property <[TargetRow]> targets;
+    in property <[SidebarRow]> sidebar-rows;
+    in property <bool> connected;
+    in property <bool> inventory-ready;
+    in property <string> connection-detail;
+    in property <bool> busy;
+    in property <string> feedback;
+    in property <bool> has-error;
+
+    in-out property <int> selected-index: -1;
+    private property <bool> has-selection: selected-index >= 0 && selected-index < targets.length;
+    private property <TargetRow> selected: has-selection ? targets[selected-index] : {};
+    private property <float> brightness: 50;
+    private property <int> color-index: 0;
+    private property <int> pairing-duration: 120;
+
+    callback refresh();
+    callback toggle-group(int);
+    callback set-power(bool);
+    callback set-brightness(int);
+    callback set-color(int);
+    callback pair(int);
+
+    changed selected-index => {
+        root.brightness = 50;
+        root.color-index = 0;
+    }
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 5px;
+                Heading {
+                    text: "HatchHome";
+                    font-size: 30px;
+                    font-weight: 750;
+                }
+                Detail {
+                    text: "Zigbee device control";
+                }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                alignment: center;
+                Heading {
+                    text: root.connected ? "Coordinator connected" : (root.busy ? "Checking coordinator" : "Coordinator unavailable");
+                    color: root.connected ? Theme.connected : Theme.detail;
+                    font-size: 14px;
+                    horizontal-alignment: right;
+                }
+                Detail {
+                    text: root.connection-detail;
+                    horizontal-alignment: right;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Refresh";
+                    enabled: !root.busy;
+                    clicked => { root.refresh(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "About";
+                    clicked => { about.show(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 16px;
+
+            Panel {
+                width: 254px;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 11px;
+                    Heading { text: "Devices and groups"; }
+                    if root.sidebar-rows.length > 0: sidebar := SidebarScroll {
+                        vertical-stretch: 1;
+                        viewport-width: self.width;
+                        viewport-height: entries.preferred-height;
+                        accessible-role: list;
+
+                        entries := VerticalLayout {
+                            width: parent.width - 14px;
+                            spacing: 4px;
+
+                            for row[index] in root.sidebar-rows: VerticalLayout {
+                                spacing: 3px;
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    if row.group: Button {
+                                        width: 28px;
+                                        text: row.expanded ? "▾" : "▸";
+                                        accessible-label: (row.expanded ? "Collapse " : "Expand ") + row.item.label;
+                                        accessible-expanded: row.expanded;
+                                        clicked => { root.toggle-group(index); }
+                                        changed has-focus => {
+                                            if (self.has-focus) {
+                                                sidebar.reveal(self.absolute-position.y, self.absolute-position.y + self.height);
+                                            }
+                                        }
+                                    }
+                                    TargetButton {
+                                        label: row.item.label;
+                                        group: row.group;
+                                        selected: root.selected-index == row.item.target-index;
+                                        clicked => { root.selected-index = row.item.target-index; }
+                                        changed has-focus => {
+                                            if (self.has-focus) {
+                                                sidebar.reveal(self.absolute-position.y, self.absolute-position.y + self.height);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if row.expanded: VerticalLayout {
+                                    padding-left: 48px;
+                                    spacing: 3px;
+                                    for child in row.children: TargetButton {
+                                        label: child.label;
+                                        selected: root.selected-index == child.target-index;
+                                        clicked => { root.selected-index = child.target-index; }
+                                        changed has-focus => {
+                                            if (self.has-focus) {
+                                                sidebar.reveal(self.absolute-position.y, self.absolute-position.y + self.height);
+                                            }
+                                        }
+                                    }
+                                    if row.children.length == 0: Detail {
+                                        text: "No group members are in the device inventory.";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.sidebar-rows.length == 0: Detail {
+                        vertical-stretch: 1;
+                        text: root.inventory-ready ? "No paired devices or saved groups." :
+                            (root.busy ? "Loading devices…" : "Refresh to load devices.");
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 12px;
+
+                Panel {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 11px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            Heading {
+                                text: root.has-selection ? root.selected.name : "Device controls";
+                                overflow: elide;
+                                font-size: 23px;
+                            }
+                            Detail {
+                                text: root.has-selection ? root.selected.details : "Select a device or group to send commands.";
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.divider; }
+                        if root.has-selection && root.selected.power: HorizontalLayout {
+                            spacing: 8px;
+                            Heading {
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                text: "Power";
+                            }
+                            Button {
+                                text: "Turn on";
+                                enabled: root.connected && !root.busy;
+                                clicked => { root.set-power(true); }
+                            }
+                            Button {
+                                text: "Turn off";
+                                enabled: root.connected && !root.busy;
+                                clicked => { root.set-power(false); }
+                            }
+                        }
+                        if root.has-selection && root.selected.brightness: HorizontalLayout {
+                            spacing: 8px;
+                            Heading {
+                                width: 106px;
+                                vertical-alignment: center;
+                                text: "Brightness";
+                            }
+                            Slider {
+                                accessible-label: "Brightness to send";
+                                horizontal-stretch: 1;
+                                minimum: 1;
+                                maximum: 100;
+                                value <=> root.brightness;
+                                enabled: root.connected && !root.busy;
+                            }
+                            Detail {
+                                width: 40px;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                text: round(root.brightness) + "%";
+                            }
+                            Button {
+                                text: "Set brightness";
+                                enabled: root.connected && !root.busy;
+                                clicked => { root.set-brightness(round(root.brightness)); }
+                            }
+                        }
+                        if root.has-selection && root.selected.color: HorizontalLayout {
+                            spacing: 8px;
+                            Heading {
+                                width: 106px;
+                                vertical-alignment: center;
+                                text: "Color";
+                            }
+                            ComboBox {
+                                accessible-label: "Color to send";
+                                horizontal-stretch: 1;
+                                model: ["White", "Red", "Green", "Blue"];
+                                current-index <=> root.color-index;
+                                enabled: root.connected && !root.busy;
+                            }
+                            Button {
+                                text: "Set color";
+                                enabled: root.connected && !root.busy;
+                                clicked => { root.set-color(root.color-index); }
+                            }
+                        }
+                        if root.has-selection && !root.selected.power && !root.selected.brightness && !root.selected.color: Detail {
+                            text: root.selected.capabilities-known ? "This selection has no supported controls." :
+                                "Capability information is unavailable for this selection.";
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+
+                Panel {
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 8px;
+                        Heading { text: "Pair a device"; }
+                        Detail {
+                            text: "Open pairing, then put the device in pairing mode. Refresh to discover it.";
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            SpinBox {
+                                accessible-label: "Pairing duration in seconds";
+                                width: 72px;
+                                minimum: 1;
+                                maximum: 254;
+                                value <=> root.pairing-duration;
+                                enabled: root.connected && !root.busy;
+                            }
+                            Detail { text: "seconds"; vertical-alignment: center; }
+                            Button {
+                                text: "Open pairing";
+                                enabled: root.connected && !root.busy;
+                                clicked => { root.pair(root.pairing-duration); }
+                            }
+                            Button {
+                                text: "Close pairing";
+                                enabled: root.connected && !root.busy;
+                                clicked => { root.pair(0); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 80px;
+            background: root.has-error ? Theme.error-background : Theme.feedback-background;
+            border-radius: 9px;
+            ScrollView {
+                x: 12px;
+                y: 8px;
+                width: parent.width - 24px;
+                height: parent.height - 16px;
+                viewport-width: self.width;
+                viewport-height: message.preferred-height;
+                message := Detail {
+                    width: parent.width - 16px;
+                    text: root.feedback;
+                    color: root.has-error ? Theme.error-text : Theme.feedback-text;
+                }
+            }
+        }
+    }
+
+    about := PopupWindow {
+        x: (root.width - self.width) / 2;
+        y: 86px;
+        width: 370px;
+        Panel {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Heading { text: "About HatchHome"; }
+                AboutSlint {}
+                Button {
+                    text: "Close";
+                    clicked => { about.close(); }
+                }
+            }
+        }
+    }
+}

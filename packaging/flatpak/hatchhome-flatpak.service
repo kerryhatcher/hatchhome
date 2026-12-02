@@ -1,0 +1,7 @@
+[Unit]
+Description=Forward Flatpak requests to the HatchHome Zigbee service
+Requires=hatchhome-flatpak.socket
+After=hatchhome-flatpak.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=30s /tmp/hatchhome.sock

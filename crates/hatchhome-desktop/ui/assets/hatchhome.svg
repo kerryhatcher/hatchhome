@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">HatchHome</title>
+  <desc id="desc">A house outline with three connected nodes on a deep green tile</desc>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#173a31"/>
+  <g fill="none" stroke="#e9f7ef" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M50 126 128 61 206 126"/>
+    <path d="M73 109v72a12 12 0 0 0 12 12h86a12 12 0 0 0 12-12v-72"/>
+  </g>
+  <path d="m101 161 27-23 27 23" fill="none" stroke="#81d6af" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#baf1d7">
+    <circle cx="101" cy="161" r="8.5"/>
+    <circle cx="128" cy="138" r="8.5"/>
+    <circle cx="155" cy="161" r="8.5"/>
+  </g>
+</svg>

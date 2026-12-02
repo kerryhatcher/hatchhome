@@ -1,0 +1,96 @@
+# Hatchhome
+
+A local Zigbee controller in Rust. The Cargo workspace contains `hatchhome-core` (shared protocol), `hatchhome-service` (persistent controller), `hatchhome-cli` (command-line management), and `hatchhome-desktop` (Slint desktop app). The service uses `zigbee-host` and its ZNP adapter to talk directly to the Sonoff coordinator.
+
+```sh
+cargo build --release --workspace
+systemctl --user status hatchhome.service
+journalctl --user -u hatchhome.service -f
+
+target/release/hatchhome-cli status
+target/release/hatchhome-cli devices
+target/release/hatchhome-cli set "Living Room" --color white --brightness 100
+target/release/hatchhome-cli set "Desk Lamp" --power off
+target/release/hatchhome-cli pair 120
+```
+
+The installed user service starts automatically. Rebuild and run `systemctl --user restart hatchhome.service` after modifying the service. `pair 0` closes pairing. `set` accepts `--power on|off`, `--brightness 1..100`, and `--color red|green|blue|white`. It exits nonzero if a device does not acknowledge a command.
+
+The private local Unix socket defaults to `/tmp/hatchhome.sock` when running the service directly. Set `HATCHHOME_SOCKET` for the service and its clients to change it. Supply the coordinator's serial path with `ZIGBEE_DEVICE` or `--device`. The service also accepts `HATCHHOME_DB`, `HATCHHOME_STORE`, and `HATCHHOME_BACKUP` to override its state paths.
+
+## Desktop app
+
+With the controller service running, launch the app from a Linux graphical session:
+
+```sh
+cargo run --locked -p hatchhome-desktop
+```
+
+Use **Refresh** to read coordinator status and load devices and saved groups. Select a device or group to send power, brightness, or color commands. The app shows the command result, including which group members failed to acknowledge it. The brightness and color inputs are values to send. Current device values are unavailable through the service.
+
+Use the arrow next to a group to show or hide its devices. Select the group name to control the group, or select an indented device to control it individually. The top level lists groups and ungrouped devices.
+
+Choose a duration and select **Open pairing**, then put the new device in pairing mode. Select **Refresh** after the device joins. Use **Close pairing** to end the window early.
+
+The app shows controls based on the capabilities reported by the controller. A group offers only the controls shared by all its members. Older service versions can still list devices, but they need to be rebuilt and restarted to report capabilities for device controls. Use `--socket /path/to/controller.sock` or `HATCHHOME_SOCKET` to connect to a different socket.
+
+### Flatpak
+
+Build the desktop bundle with Flatpak, ImageMagick, and the Freedesktop SDK from Flathub:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
+./packaging/flatpak/build.sh
+flatpak install --user "./target/flatpak/HatchHome-$(flatpak --default-arch).flatpak"
+```
+
+On a host running `hatchhome.service`, install the user socket proxy once:
+
+```sh
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+install -Dm644 packaging/flatpak/hatchhome-flatpak.socket "$units/hatchhome-flatpak.socket"
+install -Dm644 packaging/flatpak/hatchhome-flatpak.service "$units/hatchhome-flatpak.service"
+systemctl --user daemon-reload
+systemctl --user enable --now hatchhome-flatpak.socket
+flatpak run org.hatchhome.HatchHome
+```
+
+The Flatpak contains the desktop app. The Zigbee service runs on the host. The proxy forwards the private socket at `$XDG_RUNTIME_DIR/hatchhome/controller.sock` to `/tmp/hatchhome.sock`. If the host service uses a custom socket, set the final argument of the proxy service's `ExecStart` to that path.
+
+The [HatchHome SVG logo](crates/hatchhome-desktop/ui/assets/hatchhome.svg) is the source for the window icon and the Flatpak launcher icons. Run `./packaging/flatpak/render-icons.sh` to regenerate the PNG exports in `packaging/flatpak/icons`.
+
+### Fedora service RPM
+
+The signed Fedora repository is available at `rpm.kerryhatcher.com`. The first build targets Fedora 45 on x86-64.
+
+```sh
+sudo dnf config-manager addrepo --from-repofile=https://rpm.kerryhatcher.com/kerryhatcher.repo
+sudo dnf install hatchhome-service
+```
+
+Create `${XDG_CONFIG_HOME:-$HOME/.config}/hatchhome/service.env` with `ZIGBEE_DEVICE=/dev/serial/by-id/<coordinator>`. Put the existing Zigbee database and any host device store and backup in `${XDG_STATE_HOME:-$HOME/.local/state}/hatchhome/`. Use the filenames in the service defaults or set `HATCHHOME_DB`, `HATCHHOME_STORE`, and `HATCHHOME_BACKUP` in `service.env`. Keep the state directory private because it contains network credentials.
+
+When upgrading a working source installation, stop the old service before copying its database and move its local unit out of the systemd search path so the RPM's unit takes precedence. Disable `hatchhome-flatpak.socket` if you installed the old proxy. The RPM service provides the same private socket directly.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now hatchhome.service
+hatchhome-cli status
+```
+
+The RPM is built on the target Fedora release with `./packaging/rpm/build.sh`. The public signing key fingerprint is `2A53 371A ECF8 9AE7 77DE 052D 8F37 A562 90AB A512`.
+
+### Fedora desktop RPM
+
+Install the native desktop app from the same repository with `sudo dnf install hatchhome-desktop`. DNF also installs the service package when needed. Start **HatchHome** from the application menu or run `hatchhome-desktop`. The native package and Flatpak share the HatchHome launcher identity.
+
+Build the desktop RPM on the target Fedora release with `./packaging/rpm/build.sh desktop`. The build requires Python 3 and `desktop-file-validate` from `desktop-file-utils`.
+
+## Network migration and data
+
+On first startup, the service reads the most recent Zigpy network identity from `zigbee.db`, converts its paired devices and endpoints to `zigbee-host-devices.json`, and resumes the coordinator's existing network. It does not restore or overwrite the coordinator from that backup. A local patch to `zigbee-host` prevents forming a new network if the coordinator has none; a mismatched network also fails closed. `zigbee-host-backup.json` is a separate backup made by the native host. The original database snapshot is `zigbee-before-rust-migration.db`.
+
+The SQLite database remains in use for saved groups and custom device names, and provides the network identity for startup. New paired devices are stored in the host JSON and can be addressed by IEEE address. Keep the database, snapshot, and host backup private: they contain Zigbee network credentials. The device store and backup are excluded from Git.
+
+The scripts `pair-bulbs.py`, `set-bulb-colors.py`, and `scan-zigbee.sh` are legacy utilities. Set `ZIGBEE_DEVICE` and stop the service before using them. The color utility accepts one or more `IEEE=COLOR` arguments. The scan utility temporarily modifies radio configuration and resets the radio.

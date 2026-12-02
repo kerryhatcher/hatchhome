@@ -1,0 +1,9 @@
+/target/
+/.venv/
+__pycache__/
+*.db
+*.db-shm
+*.db-wal
+zigbee-host-*.json
+.env
+service.env

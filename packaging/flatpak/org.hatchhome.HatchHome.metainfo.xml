@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.hatchhome.HatchHome</id>
+  <name>HatchHome</name>
+  <summary>Control local Zigbee devices and groups</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="org.hatchhome">
+    <name>HatchHome</name>
+  </developer>
+  <description>
+    <p>Browse devices, control switches and lights, and open pairing through a HatchHome controller running on your computer.</p>
+  </description>
+  <launchable type="desktop-id">org.hatchhome.HatchHome.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>

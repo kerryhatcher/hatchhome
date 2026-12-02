@@ -1,0 +1,24 @@
+[package]
+name = "hatchhome-desktop"
+description = "Slint desktop client for the HatchHome Zigbee service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+hatchhome-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+slint = { version = "~1.16.1", default-features = false, features = [
+    "std", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2",
+] }
+tokio.workspace = true
+
+[build-dependencies]
+slint-build = "~1.16.1"
+
+[lints.rust]
+unsafe_code = "deny"
