@@ -87,6 +87,14 @@ Install the native desktop app from the same repository with `sudo dnf install h
 
 Build the desktop RPM on the target Fedora release with `./packaging/rpm/build.sh desktop`. The build requires Python 3 and `desktop-file-validate` from `desktop-file-utils`.
 
+## Security scans
+
+Install `just`, Python 3, Trivy, TruffleHog, and actionlint. Run `just scan` from the repository to run all three checks, or use `just scan-trivy`, `just scan-secrets`, and `just scan-actions` individually.
+
+Trivy checks dependencies and configuration for high and critical findings. TruffleHog checks working files and Git history and reports finding locations without printing credential values or verifying credentials against external services. Working-file scans use Git's file list, which excludes ignored untracked files such as the Zigbee database. actionlint checks the GitHub Actions workflows.
+
+GitHub Actions runs these checks on pull requests and pushes to `main`. Pull requests limit the Git history scan to commits after the PR base. The workflow pins actions to full commit SHAs and verifies the scanner download checksums.
+
 ## Network migration and data
 
 On first startup, the service reads the most recent Zigpy network identity from `zigbee.db`, converts its paired devices and endpoints to `zigbee-host-devices.json`, and resumes the coordinator's existing network. It does not restore or overwrite the coordinator from that backup. A local patch to `zigbee-host` prevents forming a new network if the coordinator has none; a mismatched network also fails closed. `zigbee-host-backup.json` is a separate backup made by the native host. The original database snapshot is `zigbee-before-rust-migration.db`.

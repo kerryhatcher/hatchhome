@@ -1,0 +1,40 @@
+name: Security scans
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install pinned scanners
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/security-bin"
+          install_scanner() {
+            local url=$1 digest=$2 binary=$3 archive
+            archive="$RUNNER_TEMP/$binary.tar.gz"
+            curl --fail --silent --show-error --location --retry 3 --output "$archive" "$url"
+            printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict
+            tar -xzf "$archive" -C "$RUNNER_TEMP/security-bin" "$binary"
+          }
+          install_scanner https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 trivy
+          install_scanner https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.1/trufflehog_3.100.1_linux_amd64.tar.gz b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69 trufflehog
+          install_scanner https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint
+          printf '%s\n' "$RUNNER_TEMP/security-bin" >> "$GITHUB_PATH"
+
+      - name: Scan the source
+        env:
+          SCAN_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/security_scan.py all --base "$SCAN_BASE"
