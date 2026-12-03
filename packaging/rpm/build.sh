@@ -8,9 +8,14 @@ mkdir -p "$build/SOURCES"
 
 case "${1:-service}" in
     service)
-        cargo build --release --locked -p hatchhome-cli -p hatchhome-service
-        cp target/release/hatchhome-cli target/release/hatchhome-service packaging/rpm/hatchhome.service README.md "$build/SOURCES/"
+        cargo build --release --locked -p hatchhome-service
+        cp target/release/hatchhome-service packaging/rpm/hatchhome.service README.md "$build/SOURCES/"
         package=hatchhome-service
+        ;;
+    cli)
+        cargo build --release --locked -p hatchhome-cli
+        cp target/release/hatchhome-cli LICENSE "$build/SOURCES/"
+        package=hatchhome-cli
         ;;
     desktop)
         cargo build --release --locked -p hatchhome-desktop
@@ -25,7 +30,7 @@ case "${1:-service}" in
         package=hatchhome-desktop
         ;;
     *)
-        printf '%s\n' "Usage: $0 [service|desktop]" >&2
+        printf '%s\n' "Usage: $0 [service|cli|desktop]" >&2
         exit 2
         ;;
 esac
