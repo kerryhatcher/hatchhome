@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use hatchhome_core::{Request, Response};
-use std::path::PathBuf;
+use std::{io, io::Write, path::PathBuf};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
@@ -21,6 +21,11 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Commands {
+    #[command(
+        long_flag = "skill",
+        about = "Run hatchhome-cli --skill to print the AI agent skill as Markdown"
+    )]
+    Skill,
     Status,
     Devices,
     Pair {
@@ -53,6 +58,12 @@ enum Color {
 async fn main() -> Result<()> {
     let args = Args::parse();
     let req = match args.command {
+        Commands::Skill => {
+            io::stdout()
+                .lock()
+                .write_all(include_bytes!("../skills/hatchhome/SKILL.md"))?;
+            return Ok(());
+        }
         Commands::Status => Request::Status,
         Commands::Devices => Request::Devices,
         Commands::Pair { seconds } => Request::Pair { seconds },

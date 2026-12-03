@@ -16,6 +16,8 @@ target/release/hatchhome-cli pair 120
 
 The installed user service starts automatically. Rebuild and run `systemctl --user restart hatchhome.service` after modifying the service. `pair 0` closes pairing. `set` accepts `--power on|off`, `--brightness 1..100`, and `--color red|green|blue|white`. It exits nonzero if a device does not acknowledge a command.
 
+Run `hatchhome-cli --skill` to print the agent skill as Markdown, even when the controller is offline. Both `-h` and `--help` list the command.
+
 The private local Unix socket defaults to `/tmp/hatchhome.sock` when running the service directly. Set `HATCHHOME_SOCKET` for the service and its clients to change it. Supply the coordinator's serial path with `ZIGBEE_DEVICE` or `--device`. The service also accepts `HATCHHOME_DB`, `HATCHHOME_STORE`, and `HATCHHOME_BACKUP` to override its state paths.
 
 ## Desktop app
