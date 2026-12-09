@@ -24,6 +24,8 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    let _telemetry = hatchhome_telemetry::init("hatchhome-desktop");
+    tracing::info!(socket = %args.socket.display(), "starting desktop window");
     let window = ControllerWindow::new().context("Opening the HatchHome window")?;
     slint::set_xdg_app_id("org.hatchhome.HatchHome")
         .context("Setting the desktop application ID")?;

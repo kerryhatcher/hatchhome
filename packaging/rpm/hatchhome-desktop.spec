@@ -1,6 +1,6 @@
 Name:           hatchhome-desktop
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Desktop app for the HatchHome Zigbee controller
 License:        MIT AND LicenseRef-Slint-Royalty-free-2.0
 Source0:        hatchhome-desktop
@@ -42,5 +42,8 @@ install -Dm644 %{SOURCE4} %{buildroot}%{_datadir}/licenses/%{name}/LicenseRef-Sl
 %license %{_datadir}/licenses/%{name}/LicenseRef-Slint-Royalty-free-2.0.md
 
 %changelog
+* Wed Dec 09 2026 Kerry Hatcher <kerry@kerryhatcher.com> - 0.1.0-2
+- Export OpenTelemetry traces, logs, and metrics when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+
 * Wed Dec 02 2026 Kerry Hatcher <kerry@kerryhatcher.com> - 0.1.0-1
 - Package the desktop application, launcher and icons.

@@ -4,6 +4,7 @@ members = [
     "crates/hatchhome-service",
     "crates/hatchhome-cli",
     "crates/hatchhome-desktop",
+    "crates/hatchhome-telemetry",
 ]
 resolver = "3"
 
@@ -20,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 hatchhome-core = { path = "crates/hatchhome-core" }
+hatchhome-telemetry = { path = "crates/hatchhome-telemetry" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

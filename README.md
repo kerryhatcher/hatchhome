@@ -16,6 +16,8 @@ target/release/hatchhome-cli pair 120
 
 The installed user service starts automatically. Rebuild and run `systemctl --user restart hatchhome.service` after modifying the service. `pair 0` closes pairing. `set` accepts `--power on|off`, `--brightness 1..100`, and `--color red|green|blue|white`. It exits nonzero if a device does not acknowledge a command.
 
+Run `hatchhome-cli --skill` to print the agent skill as Markdown, even when the controller is offline. Both `-h` and `--help` list the command.
+
 The private local Unix socket defaults to `/tmp/hatchhome.sock` when running the service directly. Set `HATCHHOME_SOCKET` for the service and its clients to change it. Supply the coordinator's serial path with `ZIGBEE_DEVICE` or `--device`. The service also accepts `HATCHHOME_DB`, `HATCHHOME_STORE`, and `HATCHHOME_BACKUP` to override its state paths.
 
 ## Desktop app
@@ -41,7 +43,7 @@ Build the desktop bundle with Flatpak, ImageMagick, and the Freedesktop SDK from
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
-./packaging/flatpak/build.sh
+just build-flatpak
 flatpak install --user "./target/flatpak/HatchHome-$(flatpak --default-arch).flatpak"
 ```
 
@@ -79,13 +81,45 @@ systemctl --user enable --now hatchhome.service
 hatchhome-cli status
 ```
 
-The RPM is built on the target Fedora release with `./packaging/rpm/build.sh`. The public signing key fingerprint is `2A53 371A ECF8 9AE7 77DE 052D 8F37 A562 90AB A512`.
+Build the service RPM on the target Fedora release with `just build-rpm-service`. The public signing key fingerprint is `2A53 371A ECF8 9AE7 77DE 052D 8F37 A562 90AB A512`.
+
+### Fedora CLI RPM
+
+Install the command-line client with `sudo dnf install hatchhome-cli`. If you have the original service RPM, DNF upgrades it to transfer ownership of `hatchhome-cli` to the new package. The CLI can print its agent guide offline. Device commands use the local HatchHome service.
+
+Build the CLI RPM with `just build-rpm-cli`.
 
 ### Fedora desktop RPM
 
 Install the native desktop app from the same repository with `sudo dnf install hatchhome-desktop`. DNF also installs the service package when needed. Start **HatchHome** from the application menu or run `hatchhome-desktop`. The native package and Flatpak share the HatchHome launcher identity.
 
-Build the desktop RPM on the target Fedora release with `./packaging/rpm/build.sh desktop`. The build requires Python 3 and `desktop-file-validate` from `desktop-file-utils`.
+Build the desktop RPM with `just build-rpm-desktop`, or build all three RPMs with `just build-rpms`. The desktop build requires Python 3 and `desktop-file-validate` from `desktop-file-utils`.
+
+### Publishing Fedora RPMs
+
+Run `just build-rpms` on the Fedora release and architecture you intend to publish. Preview the upload with `just publish-rpms --dry-run`. Add `--cli` to publish the CLI and service together without building the desktop RPM.
+
+To publish, install `createrepo_c` and `rpm-sign`, authenticate Wrangler with R2 write access, and set `CLOUDFLARE_ACCOUNT_ID` to the bucket's account. Run `just publish-rpms` with the `kudzu-fedora` signing key available in GPG. The command downloads the existing repository using DNF's `reposync`, adds and signs unpublished builds, and publishes signed metadata to `rpm.kerryhatcher.com`. Increment a package's RPM version or release to publish an update. Run one publisher at a time when releasing from different machines.
+
+## Telemetry
+
+The service, CLI, and desktop app export OpenTelemetry traces, logs, and metrics over OTLP/HTTP. Export is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and the programs keep writing the same readable lines to stderr either way. Point the variable at a local OpenTelemetry Collector, for example `http://127.0.0.1:4318`, and let the collector forward to OpenObserve. Do not put OpenObserve credentials in HatchHome. The standard `OTEL_EXPORTER_OTLP_*`, `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`, and `RUST_LOG` variables apply.
+
+- **Service:** add `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` to `~/.config/hatchhome/service.env` and run `systemctl --user restart hatchhome.service`.
+- **CLI and desktop app:** set the variable in the shell, or in a file under `~/.config/environment.d/` to cover desktop launches after the next login.
+
+A request keeps one trace across programs. The CLI or desktop app sends a W3C `traceparent` with each socket request, so a `hatchhome-cli` or `operation` span, its `controller_request` span, the service `request` span, and each `zcl_command` span share a trace ID. Older clients and services stay compatible because the field is optional.
+
+| Metric | Program | Attributes |
+| --- | --- | --- |
+| `hatchhome.requests`, `hatchhome.request.duration` | service | `action`, `outcome` |
+| `hatchhome.zcl.commands`, `hatchhome.zcl.command.duration` | service | `cluster`, `outcome` |
+| `hatchhome.zigbee.events` | service | `event` |
+| `hatchhome.devices` | service | none |
+| `hatchhome.cli.invocations`, `hatchhome.cli.duration` | CLI | `command`, `outcome` |
+| `hatchhome.desktop.operations`, `hatchhome.desktop.operation.duration` | desktop | `operation`, `outcome` |
+
+When a device answers a command with something other than a success Default Response, the service logs the raw frame in a `WARN` record named `unexpected ZCL response`.
 
 ## Security scans
 

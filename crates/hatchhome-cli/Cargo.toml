@@ -10,5 +10,7 @@ clap.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 hatchhome-core.workspace = true
+hatchhome-telemetry.workspace = true
+tracing = "0.1.44"
 [lints]
 workspace = true
