@@ -101,6 +101,26 @@ Run `just build-rpms` on the Fedora release and architecture you intend to publi
 
 To publish, install `createrepo_c` and `rpm-sign`, authenticate Wrangler with R2 write access, and set `CLOUDFLARE_ACCOUNT_ID` to the bucket's account. Run `just publish-rpms` with the `kudzu-fedora` signing key available in GPG. The command downloads the existing repository using DNF's `reposync`, adds and signs unpublished builds, and publishes signed metadata to `rpm.kerryhatcher.com`. Increment a package's RPM version or release to publish an update. Run one publisher at a time when releasing from different machines.
 
+## Telemetry
+
+The service, CLI, and desktop app export OpenTelemetry traces, logs, and metrics over OTLP/HTTP. Export is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and the programs keep writing the same readable lines to stderr either way. Point the variable at a local OpenTelemetry Collector, for example `http://127.0.0.1:4318`, and let the collector forward to OpenObserve. Do not put OpenObserve credentials in HatchHome. The standard `OTEL_EXPORTER_OTLP_*`, `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`, and `RUST_LOG` variables apply.
+
+- **Service:** add `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` to `~/.config/hatchhome/service.env` and run `systemctl --user restart hatchhome.service`.
+- **CLI and desktop app:** set the variable in the shell, or in a file under `~/.config/environment.d/` to cover desktop launches after the next login.
+
+A request keeps one trace across programs. The CLI or desktop app sends a W3C `traceparent` with each socket request, so a `hatchhome-cli` or `operation` span, its `controller_request` span, the service `request` span, and each `zcl_command` span share a trace ID. Older clients and services stay compatible because the field is optional.
+
+| Metric | Program | Attributes |
+| --- | --- | --- |
+| `hatchhome.requests`, `hatchhome.request.duration` | service | `action`, `outcome` |
+| `hatchhome.zcl.commands`, `hatchhome.zcl.command.duration` | service | `cluster`, `outcome` |
+| `hatchhome.zigbee.events` | service | `event` |
+| `hatchhome.devices` | service | none |
+| `hatchhome.cli.invocations`, `hatchhome.cli.duration` | CLI | `command`, `outcome` |
+| `hatchhome.desktop.operations`, `hatchhome.desktop.operation.duration` | desktop | `operation`, `outcome` |
+
+When a device answers a command with something other than a success Default Response, the service logs the raw frame in a `WARN` record named `unexpected ZCL response`.
+
 ## Security scans
 
 Install `just`, Python 3, Trivy, TruffleHog, and actionlint. Run `just scan` from the repository to run all three checks, or use `just scan-trivy`, `just scan-secrets`, and `just scan-actions` individually.

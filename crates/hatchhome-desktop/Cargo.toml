@@ -10,6 +10,8 @@ license.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 hatchhome-core.workspace = true
+hatchhome-telemetry.workspace = true
+tracing = "0.1.44"
 serde.workspace = true
 serde_json.workspace = true
 slint = { version = "~1.16.1", default-features = false, features = [

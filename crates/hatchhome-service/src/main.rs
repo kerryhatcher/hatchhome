@@ -1,19 +1,21 @@
+mod metrics;
 mod migration;
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use hatchhome_core::{Request, Response};
+use hatchhome_core::{Envelope, Request, Response};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::{FileTypeExt, PermissionsExt},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
     time::timeout,
 };
+use tracing::{Instrument as _, Span, error, info, info_span, warn};
 use zigbee_host::{
     Host, HostConfig, RawZcl, StartMode, ZnpAdapter,
     port::{self, FlowControl},
@@ -81,7 +83,40 @@ fn targets(db: &Connection, host: &Host<ZnpAdapter>, target: &str) -> Result<Vec
         .collect()
 }
 
+#[tracing::instrument(
+    name = "zcl_command",
+    skip(host, data),
+    fields(
+        ieee = %ieee,
+        cluster = format_args!("{cluster:#06x}"),
+        otel.status_code = tracing::field::Empty,
+        otel.status_description = tracing::field::Empty,
+    )
+)]
 async fn command(
+    host: &Host<ZnpAdapter>,
+    ieee: Ieee,
+    cluster: u16,
+    command: u8,
+    data: &[u8],
+) -> Result<()> {
+    let started = Instant::now();
+    let result = send_command(host, ieee, cluster, command, data).await;
+    let seconds = started.elapsed().as_secs_f64();
+    let span = Span::current();
+    match &result {
+        Ok(()) => metrics::get().zcl_command(cluster, "ok", seconds),
+        Err(error) => {
+            span.record("otel.status_code", "ERROR");
+            span.record("otel.status_description", error.to_string());
+            warn!(error = %error, seconds, "ZCL command failed");
+            metrics::get().zcl_command(cluster, "error", seconds);
+        }
+    }
+    result
+}
+
+async fn send_command(
     host: &Host<ZnpAdapter>,
     ieee: Ieee,
     cluster: u16,
@@ -114,6 +149,9 @@ async fn command(
     // ZCL default response: frame control, transaction sequence, command 0x0b,
     // original command, status. Require success rather than just delivery.
     if response.len() < 5 || response[2] != 0x0b || response[3] != command || response[4] != 0 {
+        // Keep the raw frame: it shows whether the device refused the command
+        // or whether another frame answered it.
+        warn!(response = ?response, expected_command = command, "unexpected ZCL response");
         bail!("device rejected or returned unexpected ZCL response");
     }
     Ok(())
@@ -213,37 +251,81 @@ async fn serve(stream: UnixStream, host: &Host<ZnpAdapter>, db: &Path) -> Result
     let mut input = BufReader::new(read).take(65537);
     let mut line = String::new();
     timeout(Duration::from_secs(10), input.read_line(&mut line)).await??;
-    let response = if line.len() > 65536 {
-        Response::error("Request too large")
+    let started = Instant::now();
+    let (action, response) = if line.len() > 65536 {
+        ("invalid", Response::error("Request too large"))
     } else {
-        match serde_json::from_str::<Request>(&line) {
-            Ok(req) => match handle(host, db, req).await {
-                Ok(data) => {
-                    let ok = data
-                        .get("results")
-                        .and_then(Value::as_array)
-                        .is_none_or(|r| r.iter().all(|v| v["ok"] == true));
-                    Response { ok, data }
+        match serde_json::from_str::<Envelope>(&line) {
+            Ok(Envelope {
+                request,
+                traceparent,
+            }) => {
+                let action = request.action();
+                let span = info_span!(
+                    "request",
+                    otel.kind = "server",
+                    action,
+                    otel.status_code = tracing::field::Empty,
+                    otel.status_description = tracing::field::Empty,
+                );
+                hatchhome_telemetry::set_parent(&span, traceparent.as_deref());
+                let response = async {
+                    let response = match handle(host, db, request).await {
+                        Ok(data) => {
+                            let ok = data
+                                .get("results")
+                                .and_then(Value::as_array)
+                                .is_none_or(|r| r.iter().all(|v| v["ok"] == true));
+                            Response { ok, data }
+                        }
+                        Err(e) => Response::error(e),
+                    };
+                    if !response.ok {
+                        let current = Span::current();
+                        current.record("otel.status_code", "ERROR");
+                        current.record("otel.status_description", response.data.to_string());
+                        warn!(response = %response.data, "request failed");
+                    }
+                    response
                 }
-                Err(e) => Response::error(e),
-            },
-            Err(e) => Response::error(format!("Invalid request: {e}")),
+                .instrument(span)
+                .await;
+                (action, response)
+            }
+            Err(e) => {
+                warn!(error = %e, "invalid request");
+                ("invalid", Response::error(format!("Invalid request: {e}")))
+            }
         }
     };
+    metrics::get().request(action, response.ok, started.elapsed().as_secs_f64());
     let mut data = serde_json::to_vec(&response)?;
     data.push(b'\n');
     write.write_all(&data).await?;
     Ok(())
 }
 
+/// Log a Zigbee host event and count it by variant name.
+fn log_event(event: &zigbee_host::HostEvent) {
+    let text = format!("{event:?}");
+    let kind = text
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or("Unknown")
+        .to_owned();
+    info!(kind = %kind, "{text}");
+    metrics::get().zigbee_event(kind);
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    let _telemetry = hatchhome_telemetry::init("hatchhome-service");
     let args = Args::parse();
     let db = migration::open_db(&args.database)?;
     let settings = migration::network_settings(&db)?;
     let count = migration::migrate_devices(&db, &args.store)?;
     drop(db);
-    eprintln!("Loaded {count} devices from migrated store");
+    info!(count, "loaded devices from migrated store");
     if let Ok(meta) = std::fs::symlink_metadata(&args.socket) {
         if !meta.file_type().is_socket() {
             bail!("Socket path exists and is not a socket");
@@ -277,12 +359,14 @@ async fn main() -> Result<()> {
     let listener = UnixListener::bind(&args.socket)?;
     std::fs::set_permissions(&args.socket, std::fs::Permissions::from_mode(0o600))?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    eprintln!("Controller listening on {}", args.socket.display());
+    info!(socket = %args.socket.display(), "controller listening");
+    let mut gauges = tokio::time::interval(Duration::from_secs(15));
     let mut failed = false;
     loop {
         tokio::select! {
-            result = listener.accept() => { let (stream, _) = result?; if let Err(e) = serve(stream, &host, &args.database).await { eprintln!("Client error: {e:#}"); } }
-            event = events.recv() => match event { Some(zigbee_host::HostEvent::AdapterFailed { reason }) => { eprintln!("Zigbee adapter failed: {reason}"); failed = true; break; }, Some(event) => eprintln!("{event:?}"), None => { eprintln!("Zigbee host stopped"); failed = true; break; } },
+            result = listener.accept() => { let (stream, _) = result?; if let Err(e) = serve(stream, &host, &args.database).await { error!(error = %format!("{e:#}"), "client error"); } }
+            event = events.recv() => match event { Some(zigbee_host::HostEvent::AdapterFailed { reason }) => { error!(%reason, "Zigbee adapter failed"); metrics::get().zigbee_event("AdapterFailed".into()); failed = true; break; }, Some(event) => log_event(&event), None => { error!("Zigbee host stopped"); failed = true; break; } },
+            _ = gauges.tick() => metrics::get().devices(host.devices().len()),
             _ = tokio::signal::ctrl_c() => break,
             _ = terminate.recv() => break,
         }

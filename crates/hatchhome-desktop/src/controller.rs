@@ -1,16 +1,17 @@
 use anyhow::{Context, Result, bail, ensure};
-use hatchhome_core::{Request, Response};
+use hatchhome_core::{Envelope, Request, Response};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
     time::timeout,
 };
+use tracing::{Instrument as _, info, info_span, warn};
 
 #[derive(Clone, Copy, Default, Deserialize)]
 pub struct Capabilities {
@@ -334,11 +335,23 @@ impl Controller {
     }
 
     async fn exchange(&self, request: Request) -> Result<Response> {
+        let span = info_span!(
+            "controller_request",
+            otel.kind = "client",
+            action = request.action()
+        );
+        self.exchange_inner(request).instrument(span).await
+    }
+
+    async fn exchange_inner(&self, request: Request) -> Result<Response> {
         let stream = UnixStream::connect(&self.socket)
             .await
             .with_context(|| format!("Connecting to {}", self.socket.display()))?;
         let (read, mut write) = stream.into_split();
-        let mut payload = serde_json::to_vec(&request)?;
+        let mut payload = serde_json::to_vec(&Envelope {
+            request,
+            traceparent: hatchhome_telemetry::current_traceparent(),
+        })?;
         payload.push(b'\n');
         write.write_all(&payload).await?;
 
@@ -356,6 +369,36 @@ impl Controller {
     }
 
     pub async fn execute(&self, operation: Operation) -> Outcome {
+        let name = match &operation {
+            Operation::Refresh => "refresh",
+            Operation::Command { request, .. } => request.action(),
+        };
+        let span = info_span!(
+            "operation",
+            operation = name,
+            otel.status_code = tracing::field::Empty,
+            otel.status_description = tracing::field::Empty,
+        );
+        let started = Instant::now();
+        let outcome = self.run(operation).instrument(span.clone()).await;
+        let failure = match &outcome {
+            Outcome::Refreshed(_, Err(error)) => Some(error),
+            Outcome::Disconnected(error) | Outcome::Command(Err(error)) => Some(error),
+            Outcome::Refreshed(_, Ok(_)) | Outcome::Command(Ok(_)) => None,
+        };
+        if let Some(error) = failure {
+            let message = format!("{error:#}");
+            span.record("otel.status_code", "ERROR");
+            span.record("otel.status_description", message.as_str());
+            warn!(parent: &span, operation = name, error = %message, "operation failed");
+        } else {
+            info!(parent: &span, operation = name, "operation succeeded");
+        }
+        record_operation(name, failure.is_none(), started.elapsed().as_secs_f64());
+        outcome
+    }
+
+    async fn run(&self, operation: Operation) -> Outcome {
         match operation {
             Operation::Refresh => match self.request(Request::Status, 8).await {
                 Ok(status) => {
@@ -381,6 +424,25 @@ impl Controller {
             }
         }
     }
+}
+
+fn record_operation(name: &'static str, ok: bool, seconds: f64) {
+    let meter = hatchhome_telemetry::meter("hatchhome-desktop");
+    let attrs = [
+        hatchhome_telemetry::KeyValue::new("operation", name),
+        hatchhome_telemetry::KeyValue::new("outcome", if ok { "ok" } else { "error" }),
+    ];
+    meter
+        .u64_counter("hatchhome.desktop.operations")
+        .with_description("Operations run from the desktop window")
+        .build()
+        .add(1, &attrs);
+    meter
+        .f64_histogram("hatchhome.desktop.operation.duration")
+        .with_unit("s")
+        .with_description("Time to finish a desktop operation")
+        .build()
+        .record(seconds, &attrs);
 }
 
 #[derive(Deserialize)]
